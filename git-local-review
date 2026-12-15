@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Open a pinned Diffview review or inspect its local records."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+from anchors import locate
+
+HERE = Path(__file__).resolve().parent
+CHECKS = ('build', 'tests', 'agent', 'guidelines')
+
+
+def git(*args):
+    return subprocess.check_output(['git', *args], text=True).rstrip('\n')
+
+
+def commit(ref):
+    return git('rev-parse', '--verify', '--end-of-options', ref + '^{commit}')
+
+
+def snapshot(branch, target):
+    head, tip = commit(branch), commit(target)
+    bases = git('merge-base', '--all', tip, head).splitlines()
+    if len(bases) != 1:
+        raise ValueError(f'Expected one merge base for {branch} and {target}, got {bases}')
+    return dict(branch=branch, target=target, head=head, tip=tip, base=bases[0])
+
+
+def update(db, session, request):
+    branch, target = session['branch'], session['target']
+    key = (branch, target, session['head'], session['tip'])
+    action = request['action']
+    if action == 'note':
+        side, path, line = request['side'], request['path'], request['line']
+        if side not in ('head', 'base') or line < 1 or not request['text'].strip():
+            raise ValueError('Select a source line and enter a nonempty note')
+        db.execute('INSERT INTO notes(branch,target,head,tip,side,origin,path,line,body) '
+                   'VALUES(?,?,?,?,?,?,?,?,?)',
+                   (*key, side, session[side], path, line, request['text']))
+    elif action in ('resolve', 'reopen'):
+        if not db.execute('UPDATE notes SET resolved=? WHERE branch=? AND target=? AND id=?',
+                          (action == 'resolve', branch, target, request['id'])).rowcount:
+            raise ValueError(f"No note #{request['id']} in {branch} against {target}")
+    elif action == 'check':
+        if request['name'] not in CHECKS or request['state'] not in ('pass','fail','pending'):
+            raise ValueError('Use build/tests/agent/guidelines and pass/fail/pending')
+        db.execute('INSERT INTO checks VALUES(?,?,?,?,?,?,?,CURRENT_TIMESTAMP)',
+                   (*key, request['name'], request['state'], request['detail']))
+    elif action != 'status':
+        raise ValueError(f'Unknown review action {action}')
+    db.commit()
+    checks = {name: dict(state='pending') for name in CHECKS}
+    for row in db.execute('SELECT name,state,detail,stamp FROM checks WHERE '
+                          'branch=? AND target=? AND head=? AND tip=? ORDER BY rowid', key):
+        checks[row['name']] = dict(row)
+    notes = []
+    for row in db.execute('SELECT * FROM notes WHERE branch=? AND target=? ORDER BY id', key[:2]):
+        note = dict(row)
+        note['at'] = locate(session['root'], row['origin'], session[row['side']],
+                            row['path'], row['line'])
+        notes.append(note)
+    moved = []
+    for ref, pinned in ((branch, session['head']), (target, session['tip'])):
+        try:
+            if commit(ref) != pinned:
+                moved.append(ref)
+        except subprocess.CalledProcessError:
+            moved.append(ref)
+    return dict(checks=checks, notes=notes, moved=moved)
+
+
+def main():
+    if sys.argv[1:] == ['--rpc']:
+        session, request = json.load(sys.stdin)
+        os.chdir(session['root'])
+    else:
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument('branch', help='review ref, e.g. origin/feat/topic')
+        parser.add_argument('target', nargs='?', default='origin/main')
+        parser.add_argument('--status', action='store_true', help='print the pinned review as JSON')
+        parser.add_argument('--minimal', action='store_true', help='load only Diffview from lazy.nvim')
+        args = parser.parse_args()
+        root = git('rev-parse', '--show-toplevel')
+        os.chdir(root)
+        session = dict(root=root, **snapshot(args.branch, args.target))
+        if not args.status:
+            os.environ['LOCAL_REVIEW_SESSION'] = json.dumps(session)
+            os.environ['LOCAL_REVIEW_HOME'] = str(HERE)
+            startup = ['-u', str(HERE / 'minimal.lua')] if args.minimal else []
+            os.execlp('nvim', 'nvim', '-i', 'NONE', *startup, '-c',
+                      'lua dofile(vim.env.LOCAL_REVIEW_HOME .. "/review.lua")')
+        request = dict(action='status')
+    os.umask(0o077)
+    directory = Path(git('rev-parse', '--git-common-dir')) / 'local-review'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    path = directory / 'reviews.sqlite3'
+    try:
+        with sqlite3.connect(path) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS notes(
+                    id INTEGER PRIMARY KEY, branch TEXT, target TEXT, head TEXT, tip TEXT,
+                    side TEXT, origin TEXT, path TEXT, line INTEGER, body TEXT,
+                    resolved INTEGER DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS checks(
+                    branch TEXT, target TEXT, head TEXT, tip TEXT, name TEXT,
+                    state TEXT, detail TEXT, stamp TEXT);
+            """)
+            print(json.dumps(dict(session=session, **update(db, session, request)), indent=2))
+    except sqlite3.Error as error:
+        raise RuntimeError(f'Cannot access {path}: {error}') from error
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f'local-review: {error}')
