@@ -23,6 +23,8 @@ nvim --headless -u "$tool/minimal.lua" -i NONE \
 import json,sys
 data = json.load(sys.stdin)
 assert data["checks"]["tests"]["state"] == "pass", data
+assert data["checks"]["build"]["state"] == "deferred", data
+assert data["checks"]["agent"]["state"] == "not-applicable", data
 assert data["notes"][1]["resolved"] == 0, data'
 sed -i '1iHeader' README.md
 git commit -qam Update

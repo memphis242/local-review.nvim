@@ -47,8 +47,10 @@ def update(db, session, request):
                           (action == 'resolve', branch, target, request['id'])).rowcount:
             raise ValueError(f"No note #{request['id']} in {branch} against {target}")
     elif action == 'check':
-        if request['name'] not in CHECKS or request['state'] not in ('pass','fail','pending'):
-            raise ValueError('Use build/tests/agent/guidelines and pass/fail/pending')
+        if request['name'] not in CHECKS:
+            raise ValueError('Check name must be build, tests, agent or guidelines')
+        if request['state'] not in ('pass', 'fail', 'pending', 'not-applicable', 'deferred'):
+            raise ValueError('Check state must be pass, fail, pending, not-applicable or deferred')
         db.execute('INSERT INTO checks VALUES(?,?,?,?,?,?,?,CURRENT_TIMESTAMP)',
                    (*key, request['name'], request['state'], request['detail']))
     elif action != 'status':

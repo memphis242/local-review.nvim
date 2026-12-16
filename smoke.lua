@@ -5,7 +5,42 @@ local function test()
     vim.api.nvim_set_current_win(layout.b.id)
     vim.api.nvim_win_set_cursor(0, { 2, 0 })
     vim.cmd("ReviewNote Check wording")
+    local previous, mode = vim.wo.statusline, vim.o.laststatus
+    vim.cmd("ReviewHelp")
+    assert(vim.wo.statusline ~= previous)
+    vim.api.nvim_exec_autocmds("CursorMoved", {})
+    assert(vim.wo.statusline == previous and vim.o.laststatus == mode)
+    for _, name in ipairs(vim.fn.getcompletion("ReviewHelp ", "cmdline")) do
+        vim.cmd("ReviewHelp :" .. name)
+    end
+    vim.api.nvim_exec_autocmds("CmdlineEnter", { pattern = ":" })
+    local function palette()
+        local seen = {}
+        for _, suffix in ipairs({ "Pending", "Pass", "Fail", "NA", "Deferred" }) do
+            local color = vim.api.nvim_get_hl(0, { name = "LocalReview" .. suffix }).fg
+            assert(color and not seen[color])
+            seen[color] = true
+        end
+    end
+    vim.o.background = "light"
+    vim.cmd("colorscheme default")
+    palette()
+    vim.o.background = "dark"
+    vim.cmd("colorscheme default")
+    palette()
     vim.cmd("ReviewCheck tests pass smoke")
+    vim.cmd("ReviewCheck build deferred Waiting for toolchain")
+    vim.cmd("ReviewCheck agent not-applicable")
+    vim.cmd("ReviewCheck guidelines fail")
+    vim.cmd("ReviewStatus")
+    for _, pane in ipairs({ layout.a, layout.b }) do
+        vim.api.nvim_set_current_win(pane.id)
+        local width = vim.api.nvim_win_get_width(pane.id)
+        vim.api.nvim_feedkeys("Z", "mx", false)
+        assert(vim.api.nvim_win_get_width(pane.id) > width, pane.file.path .. " failed to zoom")
+        vim.api.nvim_feedkeys("Z", "mx", false)
+        assert(vim.api.nvim_win_get_width(pane.id) == width, "failed to restore pane")
+    end
     vim.api.nvim_set_current_win(layout.a.id)
     vim.api.nvim_win_set_cursor(0, { 1, 0 })
     vim.cmd("ReviewNote base note")

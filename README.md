@@ -34,6 +34,8 @@ A reused branch name can bring back old notes.
 
 | Action | Command or key |
 | --- | --- |
+| List commands or show a description and example | :ReviewHelp or :ReviewHelp ReviewCheck |
+| Toggle zoom in either diff pane | Z |
 | Select file in tree | Enter |
 | Next or previous file | Tab or Shift-Tab |
 | Next or previous change | ]c or [c |
@@ -45,7 +47,23 @@ A reused branch name can bring back old notes.
 | Record a result with optional evidence | :ReviewCheck tests pass pytest -q, 48 passed |
 | Exit this dedicated editor | :qa |
 
-Use build, tests, agent and guidelines with pending, pass or fail. Results are manual
+Help uses the statusline until you move or start a command. Long messages also
+appear in the message area. Press Z again to restore the original split widths.
+Leaving the pane or changing files also restores them. In review panes Z takes
+precedence over the built-in ZZ and ZQ sequences.
+
+Use build, tests, agent and guidelines with any of these states.
+
+| State | Color | Meaning |
+| --- | --- | --- |
+| pending | Yellow | Awaiting verification |
+| pass | Green | Verified successfully |
+| fail | Red | Verification failed |
+| not-applicable | Faded gray | This check does not apply |
+| deferred | Orange | Deliberately postponed |
+
+For example, use `:ReviewCheck tests deferred Waiting for hardware`.
+Results are manual
 attestations. The tool never runs a branch's scripts, calls a model, enforces a gate or
 performs a merge. Record the actual command or report location with the result.
 Check status shows UTC timestamps. Any new head or target commit gets its own checklist.
@@ -72,6 +90,6 @@ be included in filesystem backups. Avoid secrets in notes, evidence and logs.
 3. After a rewrite compare patch series with
    `git range-diff OLD_BASE..OLD_HEAD NEW_BASE..NEW_HEAD`. Save the old SHA pair
    before fetching. Keep a temporary local tag if you need the old commits long term.
-4. Fetch again. Confirm both SHAs still match, all four checks pass and open notes
+4. Fetch again. Confirm both SHAs still match, all applicable checks pass and open notes
    are addressed. Test the proposed merge against the current target if it diverged.
    Merge the reviewed SHA using the project's agreed merge policy.
